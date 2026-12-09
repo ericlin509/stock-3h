@@ -22,7 +22,7 @@ mode = st.selectbox(
     ]
 )
 
-MAX_STOCKS = st.slider("掃描數量", 50, 200, 80)
+MAX_STOCKS = st.slider("掃描數量", 50, 500, 300)
 force_codes = st.text_input("強制加入的股票代號（逗號分隔）", "5490,8099")
 
 SLEEP_SEC = 0.6
