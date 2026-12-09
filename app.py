@@ -3,22 +3,25 @@ import requests
 import pandas as pd
 import time
 from datetime import datetime
-from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill
-from openpyxl.utils.dataframe import dataframe_to_rows
-import io
 
-st.set_page_config(page_title="台股 3H 連續三紅吞", layout="wide")
-st.title("台股 3H K線 連續三個紅吞篩選")
-st.caption("每次開啟都會重新掃描最新資料")
+st.set_page_config(page_title="台股 3H 強勢篩選", layout="wide")
+st.title("台股 3H K線 強勢篩選")
+st.caption("放寬條件版：可抓連續陽線 / 連續紅吞")
 
-MAX_STOCKS = st.slider("掃描股票數量（建議 30~80）", 20, 100, 50)
-SLEEP_SEC = 1.0
+mode = st.radio(
+    "篩選模式",
+    ["連續三根陽線（推薦，可抓同亨、大世科）", "連續兩個紅吞", "連續三根陽線 或 連續兩個紅吞"],
+    index=0
+)
+
+MAX_STOCKS = st.slider("掃描數量", 20, 100, 50)
+SLEEP_SEC = 0.8
 
 HEADERS = {"User-Agent": "Mozilla/5.0"}
 
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=1800)
 def get_stock_list():
+    # 上市 + 上櫃簡易清單（這裡用上市為主，上櫃可再擴充）
     url = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
     try:
         r = requests.get(url, headers=HEADERS, timeout=15)
@@ -63,43 +66,70 @@ def is_engulfing(prev, curr):
             curr["open"] <= prev["close"] and
             curr["close"] >= prev["open"])
 
-def check_three(df3h):
-    if df3h is None or len(df3h) < 6:
-        return False, 0
-    df = df3h.tail(12).reset_index(drop=True)
+def check_three_yang(df3h):
+    """連續三根陽線且收盤墊高"""
+    if df3h is None or len(df3h) < 3:
+        return False
+    recent = df3h.tail(3)
+    for i in range(3):
+        if recent.iloc[i]["close"] <= recent.iloc[i]["open"]:
+            return False
+    # 收盤逐步墊高
+    if not (recent.iloc[1]["close"] > recent.iloc[0]["close"] and
+            recent.iloc[2]["close"] > recent.iloc[1]["close"]):
+        return False
+    return True
+
+def check_two_engulfing(df3h):
+    if df3h is None or len(df3h) < 4:
+        return False
+    df = df3h.tail(8).reset_index(drop=True)
     cnt = 0
     for i in range(1, len(df)):
         if is_engulfing(df.iloc[i-1], df.iloc[i]):
             cnt += 1
-            if cnt >= 3:
-                return True, cnt
+            if cnt >= 2:
+                return True
         else:
             cnt = 0
-    return False, cnt
+    return False
 
 if st.button("開始掃描", type="primary"):
-    with st.spinner("正在掃描中，請稍候..."):
+    with st.spinner("掃描中..."):
         stocks = get_stock_list().head(MAX_STOCKS)
         results = []
         progress = st.progress(0)
+
         for i, row in enumerate(stocks.itertuples()):
             df1h = fetch_1h(row.Symbol)
             time.sleep(SLEEP_SEC)
             df3h = to_3h(df1h)
-            found, n = check_three(df3h)
-            if found:
+            if df3h is None:
+                progress.progress((i + 1) / len(stocks))
+                continue
+
+            hit = False
+            reason = ""
+            if "連續三根陽線" in mode and check_three_yang(df3h):
+                hit = True
+                reason = "連續三根陽線"
+            if "連續兩個紅吞" in mode and check_two_engulfing(df3h):
+                hit = True
+                reason = "連續兩個紅吞" if not reason else reason + " + 紅吞"
+
+            if hit:
                 last = df3h.iloc[-1]
                 results.append({
                     "代號": row.Code,
                     "名稱": row.Name,
-                    "最新3H收盤": round(last["close"], 2),
-                    "連續次數": n,
+                    "最新收盤": round(last["close"], 2),
+                    "條件": reason,
                     "時間": last["time"].strftime("%m-%d %H:%M")
                 })
             progress.progress((i + 1) / len(stocks))
-        
+
         if results:
-            st.success(f"找到 {len(results)} 檔符合連續三紅吞")
-            st.dataframe(pd.DataFrame(results), use_container_width=True)
+            st.success(f"找到 {len(results)} 檔")
+            st.dataframe(pd.DataFrame(results), use_container_width=True, hide_index=True)
         else:
-            st.warning("本次掃描沒有找到符合條件的股票")
+            st.warning("本次沒有找到符合條件的股票")
