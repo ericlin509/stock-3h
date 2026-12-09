@@ -18,6 +18,7 @@ mode = st.selectbox(
         "最新5根連續陽線",
         "最近8根中連續3根陽線",
         "最近6根中有4根以上陽線",
+        "3H 三連紅吞 + 突破區間整理",  # 新增
         "以上任一條件"
     ]
 )
@@ -96,10 +97,12 @@ def is_yang(row):
     return row["close"] > row["open"]
 
 def check_conditions(df3h, mode):
-    if df3h is None or len(df3h) < 6:
+    if df3h is None or len(df3h) < 8:
         return False, ""
+    
     reasons = []
 
+    # ===== 原本的條件 =====
     # 最新2根連續陽線
     if len(df3h) >= 2:
         r = df3h.tail(2)
@@ -150,6 +153,37 @@ def check_conditions(df3h, mode):
             break_high = True
             reasons.append("突破高點")
 
+    # ===== 新增：3H 三連紅吞 + 突破區間整理 =====
+    hong_tun_break = False
+    if len(df3h) >= 13:
+        last3 = df3h.tail(3).reset_index(drop=True)
+        
+        # 1. 三根都是陽線
+        all_yang = all(is_yang(last3.iloc[i]) for i in range(3))
+        
+        # 2. 收盤價連續墊高
+        rising_close = (last3.iloc[1]["close"] > last3.iloc[0]["close"] and 
+                        last3.iloc[2]["close"] > last3.iloc[1]["close"])
+        
+        # 3. 紅吞特性：第3根實體吞沒第2根實體（較嚴格）
+        body2_low = min(last3.iloc[1]["open"], last3.iloc[1]["close"])
+        body2_high = max(last3.iloc[1]["open"], last3.iloc[1]["close"])
+        body3_low = min(last3.iloc[2]["open"], last3.iloc[2]["close"])
+        body3_high = max(last3.iloc[2]["open"], last3.iloc[2]["close"])
+        engulf = body3_low <= body2_low and body3_high >= body2_high
+        
+        # 4. 突破區間整理：最新收盤 > 前12根的最高價
+        prev_high = df3h.iloc[-13:-3]["high"].max()
+        breakout = last3.iloc[2]["close"] > prev_high
+        
+        # 5. 量能放大（最新一根 > 前10根平均的1.5倍）
+        avg_vol = df3h.iloc[-13:-3]["volume"].mean()
+        vol_expand = last3.iloc[2]["volume"] > avg_vol * 1.5 if avg_vol > 0 else False
+        
+        if all_yang and rising_close and engulf and breakout and vol_expand:
+            hong_tun_break = True
+            reasons.append("3H三連紅吞+突破整理")
+
     if not reasons:
         return False, ""
 
@@ -176,7 +210,9 @@ def check_conditions(df3h, mode):
         return "最近8根中連續3根陽線" in reasons, "最近8根中連續3根陽線"
     elif mode == "最近6根中有4根以上陽線":
         return any("6根中" in r for r in reasons), next((r for r in reasons if "6根中" in r), "")
-    else:
+    elif mode == "3H 三連紅吞 + 突破區間整理":
+        return hong_tun_break, "3H三連紅吞+突破整理" if hong_tun_break else ""
+    else:  # 以上任一條件
         return True, " + ".join(reasons)
 
 if st.button("開始掃描", type="primary"):
