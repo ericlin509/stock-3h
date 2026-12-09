@@ -18,7 +18,7 @@ mode = st.selectbox(
         "最新5根連續陽線",
         "最近8根中連續3根陽線",
         "最近6根中有4根以上陽線",
-        "3H 三連紅吞 + 突破區間整理",  # 新增
+        "3H 三連紅吞 + 突破區間整理",
         "以上任一條件"
     ]
 )
@@ -153,7 +153,7 @@ def check_conditions(df3h, mode):
             break_high = True
             reasons.append("突破高點")
 
-    # ===== 新增：3H 三連紅吞 + 突破區間整理 =====
+    # ===== 新增：3H 三連紅吞 + 突破區間整理（強化三白兵版）=====
     hong_tun_break = False
     if len(df3h) >= 13:
         last3 = df3h.tail(3).reset_index(drop=True)
@@ -165,22 +165,15 @@ def check_conditions(df3h, mode):
         rising_close = (last3.iloc[1]["close"] > last3.iloc[0]["close"] and 
                         last3.iloc[2]["close"] > last3.iloc[1]["close"])
         
-        # 3. 紅吞特性：第3根實體吞沒第2根實體（較嚴格）
-        body2_low = min(last3.iloc[1]["open"], last3.iloc[1]["close"])
-        body2_high = max(last3.iloc[1]["open"], last3.iloc[1]["close"])
-        body3_low = min(last3.iloc[2]["open"], last3.iloc[2]["close"])
-        body3_high = max(last3.iloc[2]["open"], last3.iloc[2]["close"])
-        engulf = body3_low <= body2_low and body3_high >= body2_high
-        
-        # 4. 突破區間整理：最新收盤 > 前12根的最高價
+        # 3. 突破區間整理：最新收盤 > 前12根的最高價
         prev_high = df3h.iloc[-13:-3]["high"].max()
         breakout = last3.iloc[2]["close"] > prev_high
         
-        # 5. 量能放大（最新一根 > 前10根平均的1.5倍）
+        # 4. 量能放大（最新一根 > 前10根平均的1.5倍）
         avg_vol = df3h.iloc[-13:-3]["volume"].mean()
         vol_expand = last3.iloc[2]["volume"] > avg_vol * 1.5 if avg_vol > 0 else False
         
-        if all_yang and rising_close and engulf and breakout and vol_expand:
+        if all_yang and rising_close and breakout and vol_expand:
             hong_tun_break = True
             reasons.append("3H三連紅吞+突破整理")
 
