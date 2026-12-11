@@ -138,3 +138,140 @@ def check_conditions(df3h, mode):
                 break
 
     # 最近6根中4根以上陽線
+    if len(df3h) >= 6:
+        r = df3h.tail(6)
+        yang_count = sum(is_yang(r.iloc[i]) for i in range(6))
+        if yang_count >= 4:
+            reasons.append(f"6根中{yang_count}根陽線")
+
+    # 成交量放大（比前一根大 或 比前5根平均大）
+    vol_up = False
+    if len(df3h) >= 2:
+        vs_prev = df3h.iloc[-1]["volume"] > df3h.iloc[-2]["volume"]
+        vs_avg = False
+        if len(df3h) >= 6:
+            avg_vol = df3h.iloc[-6:-1]["volume"].mean()
+            vs_avg = avg_vol > 0 and df3h.iloc[-1]["volume"] > avg_vol * 1.3
+        if vs_prev or vs_avg:
+            vol_up = True
+            reasons.append("成交量放大")
+
+    # 突破近期高點（最新收盤 > 前5根最高）
+    break_high = False
+    if len(df3h) >= 6:
+        recent_high = df3h.iloc[-6:-1]["high"].max()
+        if df3h.iloc[-1]["close"] > recent_high:
+            break_high = True
+            reasons.append("突破高點")
+
+    # 3H 三連紅吞 + 突破區間整理
+    hong_tun_break = False
+    if len(df3h) >= 13:
+        last3 = df3h.tail(3).reset_index(drop=True)
+        
+        all_yang = all(is_yang(last3.iloc[i]) for i in range(3))
+        rising_close = (last3.iloc[1]["close"] > last3.iloc[0]["close"] and 
+                        last3.iloc[2]["close"] > last3.iloc[1]["close"])
+        
+        prev_high = df3h.iloc[-13:-3]["high"].max()
+        breakout = last3.iloc[2]["close"] > prev_high
+        
+        avg_vol = df3h.iloc[-13:-3]["volume"].mean()
+        vol_expand = last3.iloc[2]["volume"] > avg_vol * 1.5 if avg_vol > 0 else False
+        
+        if all_yang and rising_close and breakout and vol_expand:
+            hong_tun_break = True
+            reasons.append("3H三連紅吞+突破整理")
+
+    if not reasons:
+        return False, ""
+
+    # 依模式回傳
+    if mode == "最新2根陽線 + 成交量放大":
+        hit = "最新2根連續陽線" in reasons and vol_up
+        return hit, "最新2根 + 量增" if hit else ""
+    elif mode == "最新3根陽線 + 成交量放大":
+        hit = "最新3根連續陽線" in reasons and vol_up
+        return hit, "最新3根 + 量增" if hit else ""
+    elif mode == "最新3根陽線 + 突破高點":
+        hit = "最新3根連續陽線" in reasons and break_high
+        return hit, "最新3根 + 突破" if hit else ""
+    elif mode == "最新3根陽線 + 成交量放大 + 突破高點":
+        hit = "最新3根連續陽線" in reasons and vol_up and break_high
+        return hit, "最新3根 + 量增 + 突破" if hit else ""
+    elif mode == "最新2根連續陽線":
+        return "最新2根連續陽線" in reasons, "最新2根連續陽線"
+    elif mode == "最新3根連續陽線":
+        return "最新3根連續陽線" in reasons, "最新3根連續陽線"
+    elif mode == "最新5根連續陽線":
+        return "最新5根連續陽線" in reasons, "最新5根連續陽線"
+    elif mode == "最近8根中連續3根陽線":
+        return "最近8根中連續3根陽線" in reasons, "最近8根中連續3根陽線"
+    elif mode == "最近6根中有4根以上陽線":
+        return any("6根中" in r for r in reasons), next((r for r in reasons if "6根中" in r), "")
+    elif mode == "3H 三連紅吞 + 突破區間整理":
+        return hong_tun_break, "3H三連紅吞+突破整理" if hong_tun_break else ""
+    else:  # 以上任一條件
+        return True, " + ".join(reasons)
+
+if st.button("開始掃描", type="primary"):
+    with st.spinner("準備中..."):
+        all_stocks = get_all_stocks()
+        if all_stocks.empty:
+            st.error("無法取得股票清單")
+            st.stop()
+
+        force_list = [c.strip() for c in force_codes.split(",") if c.strip()]
+        force_df = all_stocks[all_stocks["Code"].isin(force_list)]
+        top_df = all_stocks.head(MAX_STOCKS)
+        stocks = pd.concat([force_df, top_df]).drop_duplicates(subset=["Code"])
+
+        results = []
+        fail_count = 0
+        progress = st.progress(0)
+        status = st.empty()
+
+        for i, row in enumerate(stocks.itertuples()):
+            status.text(f"{i+1}/{len(stocks)}  {row.Code} {row.Name} ({row.Market})")
+            df1h = fetch_1h(row.Symbol)
+            if df1h is None:
+                fail_count += 1
+                progress.progress((i + 1) / len(stocks))
+                time.sleep(SLEEP_SEC)
+                continue
+
+            time.sleep(SLEEP_SEC)
+            df3h = to_3h(df1h)
+            hit, reason = check_conditions(df3h, mode)
+            if hit:
+                last = df3h.iloc[-1]
+                vol = int(last["volume"]) if pd.notna(last["volume"]) else 0
+                
+                # 計算漲幅
+                prev_close = df3h.iloc[-2]["close"] if len(df3h) >= 2 else last["close"]
+                change_pct = round((last["close"] - prev_close) / prev_close * 100, 2) if prev_close > 0 else 0
+                
+                results.append({
+                    "代號": row.Code,
+                    "名稱": row.Name,
+                    "市場": row.Market,
+                    "最新收盤": round(last["close"], 2),
+                    "漲幅%": change_pct,
+                    "成交量": f"{vol:,}",
+                    "符合條件": reason,
+                    "時間": last["time"].strftime("%m-%d %H:%M")
+                })
+            progress.progress((i + 1) / len(stocks))
+
+        status.empty()
+        
+        if fail_count > 0:
+            st.info(f"有 {fail_count} 檔資料抓取失敗")
+        
+        if results:
+            df_result = pd.DataFrame(results)
+            df_result = df_result.sort_values("漲幅%", ascending=False)
+            st.success(f"找到 {len(results)} 檔")
+            st.dataframe(df_result, use_container_width=True, hide_index=True)
+        else:
+            st.warning("沒有找到符合條件的股票")
